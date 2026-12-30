@@ -36,6 +36,7 @@ FAKES = {
             "exit ${FAKE_CURL:-0}",
     "sudo": '[ -n "${FAKE_SUDO:-}" ] || exit 1; exec "$@"',
     "apt-get": "exit ${FAKE_APT:-0}",
+    "pacman": "exit ${FAKE_PACMAN:-0}",
 }
 # Stands for install_linux.py, which prints the packages that are missing.
 CHECK = "import os, sys\nprint(os.environ.get('FAKE_MISSING', ''))\nsys.exit(int(os.environ.get('FAKE_CHECK', 0)))\n"
@@ -168,6 +169,27 @@ class TestInstallSh(unittest.TestCase):
         for more, words in (({"FAKE_APT": "100"}, "Raspberry Pi OS from October 2025"), ({"FAKE_SUDO": ""}, "The line that failed"),
                             ({"FAKE_CHECK": "1"}, "check of this computer failed")):
             code, text = self.run_it(**{**env, **more})
+            self.assertEqual(code, 3, text)
+            self.assertIn(words, text)
+            self.assertNotIn("malum-install [", text)
+
+    def test_arch_gets_the_missing_packages(self) -> None:
+        release = self.dir / "arch-release"
+        script = self.script.read_bytes().replace(b"/etc/arch-release", str(release).encode())
+        env = {"FAKE_OS": "Linux", "FAKE_MISSING": "clang openssl", "FAKE_SUDO": "1"}
+        self.run_it(script=script, **env)  # a pacman, but not Arch
+        self.assertNotIn("pacman", self.log.read_text())
+        release.write_text("")
+        self.log.write_text("")
+        code, text = self.run_it(script=script, **env)
+        self.assertEqual(code, 0, text)
+        self.assertIn("needs these packages from your Linux: clang openssl", text)
+        self.assertIn("malum-install []", text)
+        self.assertIn("\npacman -S --needed --noconfirm clang openssl\n", self.log.read_text())
+        self.assertNotIn("apt-get", self.log.read_text())
+        for more, words in (({"FAKE_PACMAN": "1"}, "sudo pacman -Syu"), ({"FAKE_SUDO": ""}, "The line that failed"),
+                            ({"FAKE_MISSING": "clang liblzfse1"}, "can't get LZFSE on Arch")):
+            code, text = self.run_it(script=script, **{**env, **more})
             self.assertEqual(code, 3, text)
             self.assertIn(words, text)
             self.assertNotIn("malum-install [", text)

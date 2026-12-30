@@ -147,7 +147,7 @@ On an Intel laptop that runs macOS (not one of Apple's) the installer made a com
 
 No Xcode, no Homebrew. macOS comes straight from Apple: there are no macOS files and no Apple binaries in this repo.
 
-You need a Mac with about 100 GB free or a Linux computer with Debian 13, Raspberry Pi OS from October 2025, or newer, a Raspberry Pi 5 with 8 GB of memory and the official 27 W supply, and a spare SD card of 32 GB or more. **The card gets erased**, but only after you've typed its name. The installer can write an NVMe drive in a USB enclosure too. Starting from one has worked for three people, but [we haven't tested it ourselves](docs/STATUS.md#nvme).
+You need a Mac with about 100 GB free or a Linux computer with Debian 13, Raspberry Pi OS from October 2025, or newer, or [Arch Linux](docs/INSTALL.md#arch-linux) (new, not tried on a real one yet), a Raspberry Pi 5 with 8 GB of memory and the official 27 W supply, and a spare SD card of 32 GB or more. **The card gets erased**, but only after you've typed its name. The installer can write an NVMe drive in a USB enclosure too. Starting from one has worked for three people, but [we haven't tested it ourselves](docs/STATUS.md#nvme).
 
 Want to look before you run it? [Read the script](install.sh), or [clone the repo and start it yourself](docs/INSTALL.md).
 

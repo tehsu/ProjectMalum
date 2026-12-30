@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import ctypes.util
 import os
 import plistlib
 import shutil
@@ -23,6 +22,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+import lzfse_decoder
 from malum_xlate import VMA2_TEXT_EXEC_OFF, VMA2_TEXT_EXEC_SIZE, VMA2_VIRT_BASE
 
 DOWNLOADS = Path(os.environ.get("MALUM_DOWNLOADS_DIR", "build/downloads/macos27-27.2.1-26B131"))
@@ -43,7 +43,7 @@ def find_liblzfse() -> str | None:
     for path in LZFSE_CANDIDATES:
         if Path(path).is_file():
             return path
-    return ctypes.util.find_library("lzfse")
+    return lzfse_decoder.library()
 
 
 def lzfse_decode(src: bytes, dst_size: int) -> bytes:
@@ -66,7 +66,8 @@ def lzfse_decode(src: bytes, dst_size: int) -> bytes:
         def decode(d, dn, s, sn, scratch):  # COMPRESSION_LZFSE = 0x801
             return lib.compression_decode_buffer(d, dn, s, sn, scratch, 0x801)
     else:
-        raise RuntimeError("liblzfse not found: install liblzfse1 (Debian) or set MALUM_LZFSE_SO")
+        raise RuntimeError("liblzfse not found: install liblzfse1 (Debian), run lzfse_build.py (Arch Linux) or set "
+                           "MALUM_LZFSE_SO")
 
     # One spare byte so an over-long stream shows up as a size mismatch instead of truncation.
     dst = ctypes.create_string_buffer(dst_size + 1)
@@ -335,7 +336,8 @@ def main() -> None:
     if args.decrypt:
         lib = find_liblzfse()
         if not lib:
-            sys.exit("--decrypt needs liblzfse: `brew install lzfse` (macOS) or `apt install liblzfse1`")
+            sys.exit("--decrypt needs liblzfse: `brew install lzfse` (macOS), `apt install liblzfse1` (Debian) or "
+                     "lzfse_build.py (Arch Linux)")
         os.environ["MALUM_LZFSE_SO"] = lib
         from fetch_macos27_rootfs import decrypt_aea_file
 

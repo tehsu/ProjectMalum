@@ -54,7 +54,8 @@ qemu-system-aarch64, and repeat with `test_xlate.py` for the opcode tests.
 
 Requires Python 3.10+. Run from the repository root.
 
-1. Extract the `vma2` inputs (macOS, or Linux with `liblzfse1` installed):
+1. Extract the `vma2` inputs (macOS, or Linux with `liblzfse1` installed; on Arch Linux run
+   `python3 boards/raspberry-pi-5/installer/lzfse_build.py` instead):
 
    ```bash
    python3 core/kernel/extract_ipsw.py /path/to/UniversalMac_27.2.1_26B131_Restore.ipsw

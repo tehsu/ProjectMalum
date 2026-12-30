@@ -5,16 +5,23 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+from pathlib import Path
 
-BUILT = "build/lzfse/liblzfse.so"
+BUILT = Path(__file__).resolve().parents[2] / "build/lzfse/liblzfse.so"  # lzfse_build.py makes it
+
+
+def library() -> str | None:
+    """Path or name of the liblzfse to load."""
+    # Read here and not at import, so the order of imports and of setting the variable does not matter.
+    return os.environ.get("MALUM_LZFSE_SO") or (str(BUILT) if BUILT.exists() else ctypes.util.find_library("lzfse"))
 
 
 class LzfseDecoder:
-    def __init__(self) -> None:
-        # Read here and not at import, so the order of imports and of setting the variable does not matter.
-        path = os.environ.get("MALUM_LZFSE_SO") or (BUILT if os.path.exists(BUILT) else ctypes.util.find_library("lzfse"))
+    def __init__(self, path: str | None = None) -> None:
+        path = path or library()
         if not path:
-            raise RuntimeError("liblzfse not found: install liblzfse1 (Debian) or set MALUM_LZFSE_SO")
+            raise RuntimeError("liblzfse not found: install liblzfse1 (Debian), run lzfse_build.py (Arch Linux) or set "
+                               "MALUM_LZFSE_SO")
         self._lib = ctypes.CDLL(path)
         self._lib.lzfse_decode_scratch_size.restype = ctypes.c_size_t
         self._lib.lzfse_decode_buffer.argtypes = [
