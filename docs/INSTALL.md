@@ -34,7 +34,7 @@ from that card alone. Nobody has told us yet how it goes with a card made on a M
 **On Linux it's newer still, so treat it as experimental.** Two people have told us that their Pi starts from what it made:
 [one](https://github.com/Cam396/ProjectMalum/issues/109) ran v0.3.5 in Raspberry Pi OS on an 8 GB Pi 5, which took about an hour, and [one](https://github.com/Cam396/ProjectMalum/issues/54) on a Linux PC,
 which took 30 minutes. We have only started such an image with the kernel coming over the network. It needs Debian 13,
-Raspberry Pi OS based on it, or another Linux with `clang`, `liblzfse` and `openssl`. The drive that Linux runs from can't be used: on a Pi that runs Raspberry Pi OS
+Raspberry Pi OS based on it, [Arch Linux](#arch-linux), or another Linux with `clang`, `liblzfse` and `openssl`. The drive that Linux runs from can't be used: on a Pi that runs Raspberry Pi OS
 from its card, give the installer a second card in a USB reader and swap the cards afterwards.
 
 It downloads the current release into `~/Malum`, checks its SHA-256 and starts `malum-install`. That checks your
@@ -116,6 +116,28 @@ libraries out of the macOS download onto the Pi. For correct floating-point resu
 start a kernel that trusts it and translate the system libraries again on a Mac. [ROSETTA.md](ROSETTA.md) has the
 steps, what has been tested and how slow it is. Apps for Apple silicon don't need any of this.
 
+### Arch Linux
+
+This is new: the parts that are different here were tested on Ubuntu, not on Arch, and nobody has told us of a Pi that
+starts from a drive made on it. Update first, because pacman can't install a package from an old list, then start the
+installer from a checkout:
+
+```bash
+sudo pacman -Syu --needed git python clang openssl util-linux
+git clone https://github.com/Cam396/ProjectMalum.git && cd ProjectMalum
+./malum-install doctor
+./malum-install
+```
+
+`install.sh` from the first release with this works too. It installs missing packages with pacman and never updates the
+system by itself.
+
+LZFSE, Apple's compression, has no official Arch package. The `lzfse` in the AUR installs only a static library, which
+Malum can't use, so you don't need it. Instead the first run downloads
+[Apple's source](https://github.com/lzfse/lzfse) (50 KB, pinned SHA-256), builds it with clang and keeps the library in
+`build/lzfse/` of the checkout. Nothing of it is installed in the system. `MALUM_LZFSE_SO=/path/to/liblzfse.so` uses
+your own.
+
 ## What runs where
 
 | Step | Mac | Linux |
@@ -191,7 +213,7 @@ On the Mac:
 On Linux:
 
 - python3 3.9 or newer, standard library only, with `clang`, `liblzfse1`, `openssl` and `util-linux` (Debian's names).
-  `install.sh` installs them; `./malum-install doctor` names what is missing. `sudo` to write a drive.
+  `install.sh` installs them; `./malum-install doctor` names what is missing. On Arch Linux see [above](#arch-linux). `sudo` to write a drive.
 - About 1.5 GB of free space for a drive, about 20 GB more for an image file.
 - Network access: 13.8 GB from Apple, and Apple's key server.
 - With `--base-image`: free space for one composed image's data, about 18 GB, plus the unpacked base if it came packed

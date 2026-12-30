@@ -23,6 +23,7 @@ import install_drive
 import install_events as events
 import install_media as media
 import ipsw_stream
+import lzfse_build
 import lzfse_decoder
 import metal_plugin
 from install_events import InstallError
@@ -31,16 +32,33 @@ SPACE_CACHE = 1.5e9  # the start files, the kernel's work files and the plug-in
 SPACE_IMAGE = 20e9  # what an image file takes up; the rest of it is holes
 CODE_FILES = ("linux_build.py", "ipsw_stream.py", "aea.py", "apfs_files.py", "apfs_read.py", "apfs_space.py",
               "apfs_tree.py", "apfs_write.py")
-PACKAGES = {"clang": "clang", "lzfse": "liblzfse1", "openssl": "openssl", "lsblk": "util-linux"}  # Debian's names
+# Debian's names. Arch has the same ones, but nothing for lzfse (lzfse_build.py).
+PACKAGES = {"clang": "clang", "lzfse": "liblzfse1", "openssl": "openssl", "lsblk": "util-linux"}
 PARTS = "macos-parts.ipsw"
+
+
+def arch() -> bool:
+    """Arch Linux and what is made from it. A pacman alone says little: Debian has a game of that name."""
+    return Path("/etc/arch-release").exists() and shutil.which("pacman") is not None
+
+
+def has_lzfse() -> bool:
+    try:
+        lzfse_decoder.LzfseDecoder()
+    except (OSError, RuntimeError):
+        return False
+    return True
+
+
+def builds_lzfse() -> bool:
+    """True if fetch_parts() has to make the library first, because no package of this system has it."""
+    return arch() and not has_lzfse()
 
 
 def missing_tools(drive: bool = True) -> list:
     """What this computer still needs, as keys of PACKAGES."""
     found = [t for t in ("clang", "clang++") if not shutil.which(t)][:1]
-    try:
-        lzfse_decoder.LzfseDecoder()
-    except (OSError, RuntimeError):
+    if not has_lzfse() and not arch():
         found.append("lzfse")
     if not shutil.which("openssl") or not aea.available():
         found.append("openssl")
@@ -51,6 +69,8 @@ def missing_tools(drive: bool = True) -> list:
 
 def install_hint(missing: list) -> str:
     names = " ".join(PACKAGES[t] for t in missing)
+    if arch():
+        return f"sudo pacman -S --needed {names}"
     if shutil.which("apt-get"):
         return f"sudo apt install {names}"
     return f"install these with your package manager (Debian's names: {names})"
@@ -72,7 +92,9 @@ def describe(args, p) -> list:
     source = f"from {args.ipsw}" if args.ipsw else f"with range requests from {media.IPSW_URL}"
     return [
         ("parts", f"Parts: read the kernelcache, DeviceTree and trust caches {source} and check them against the "
-                  "IPSW's BuildManifest, whose own SHA-256 is pinned"),
+                  "IPSW's BuildManifest, whose own SHA-256 is pinned"
+                  + (f"; before that, build the library that unpacks LZFSE from {lzfse_build.URL}"
+                     if builds_lzfse() else "")),
         *([("kernel", f"Kernel: translate the kernelcache, build the shim and drivers from this checkout with clang, "
                       f"pack {build_kernel.KERNEL} (console {args.console}, boot-args \"{args.boot_args}\")")]
           if args.build_kernel else []),
@@ -93,7 +115,10 @@ def describe(args, p) -> list:
 
 
 def fetch_parts(args, rep) -> Path:
-    """The small IPSW build_kernel.py reads."""
+    """The small IPSW build_kernel.py reads. It and everything after it need LZFSE."""
+    if builds_lzfse():
+        rep.info("parts", f"This Linux has no LZFSE library, so it's built from {lzfse_build.URL}")
+        lzfse_build.build(lzfse_build.fetch(args.cache / "lzfse"), lzfse_decoder.BUILT)
     out = args.cache / "ipsw" / PARTS
     if out.is_file() and ipsw_stream.has_boot_parts(out):
         rep.skipped("parts", f"The start parts of macOS are already in {out}")
@@ -134,6 +159,8 @@ def tools_check() -> tuple:
     missing = missing_tools(install_drive.host() == "linux")
     if missing:
         return "fail", f"missing {', '.join(missing)}: {install_hint(missing)}"
+    if builds_lzfse():
+        return "ok", "clang, openssl and lsblk present; the first run builds liblzfse"
     return "ok", "clang, openssl, liblzfse and lsblk present"
 
 

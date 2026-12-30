@@ -5,8 +5,11 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -24,6 +27,7 @@ import install_events as events  # noqa: E402
 import install_linux  # noqa: E402
 import install_media as media  # noqa: E402
 import linux_build as lb  # noqa: E402
+import lzfse_build  # noqa: E402
 import malum_install as mi  # noqa: E402
 
 PASSWORD = "correct horse battery"
@@ -154,6 +158,7 @@ class TestDirect(cli.Contract):
 
     def test_missing_tools_are_named_first(self) -> None:
         with mock.patch.object(install_linux, "missing_tools", lambda drive=True: ["clang", "lzfse"]), \
+                mock.patch.object(install_linux, "arch", lambda: False), \
                 mock.patch.object(install_linux.shutil, "which", lambda name: "/usr/bin/" + name):
             code, result, _, _ = self.direct("--disk", "sdb", "--confirm-erase", "sdb")
         self.assertEqual((code, self.calls), (events.PREFLIGHT, []))
@@ -161,8 +166,9 @@ class TestDirect(cli.Contract):
 
 
 class TestTools(unittest.TestCase):
-    def missing(self, *absent: str, lzfse=True, crypto=True, drive=True) -> list:
-        with mock.patch.object(install_linux.shutil, "which", lambda name: None if name in absent else name), \
+    def missing(self, *absent: str, lzfse=True, crypto=True, drive=True, arch=False) -> list:
+        with mock.patch.object(install_linux, "arch", lambda: arch), \
+                mock.patch.object(install_linux.shutil, "which", lambda name: None if name in absent else name), \
                 mock.patch.object(install_linux.lzfse_decoder, "LzfseDecoder",
                                   side_effect=None if lzfse else RuntimeError("not found")), \
                 mock.patch.object(install_linux.aea, "available", lambda: crypto):
@@ -176,14 +182,102 @@ class TestTools(unittest.TestCase):
         self.assertEqual(self.missing(crypto=False), ["openssl"])
         self.assertEqual(self.missing("lsblk", drive=False), [])
 
+    def test_arch_has_no_lzfse_to_install(self) -> None:
+        self.assertEqual(self.missing("clang", "clang++", "openssl", lzfse=False, arch=True), ["clang", "openssl"])
+        with mock.patch.object(install_linux, "arch", lambda: True):
+            self.assertEqual(install_linux.install_hint(["clang", "lsblk"]), "sudo pacman -S --needed clang util-linux")
+
+    def test_arch_is_more_than_a_pacman(self) -> None:
+        for release, pacman, want in ((True, "/usr/bin/pacman", True), (False, "/usr/games/pacman", False),
+                                      (True, None, False)):
+            with mock.patch.object(install_linux.Path, "exists", lambda path, there=release: there), \
+                    mock.patch.object(install_linux.shutil, "which", lambda name, found=pacman: found):
+                self.assertEqual(install_linux.arch(), want)
+
     def test_without_apt(self) -> None:
-        with mock.patch.object(install_linux.shutil, "which", lambda name: None):
+        with mock.patch.object(install_linux, "arch", lambda: False), mock.patch.object(install_linux.shutil, "which", lambda name: None):
             self.assertIn("your package manager", install_linux.install_hint(["clang"]))
 
     def test_not_as_root(self) -> None:
         with mock.patch.object(install_linux.platform, "system", lambda: "Linux"), \
                 mock.patch.object(install_linux.os, "geteuid", lambda: 0), self.assertRaises(events.InstallError):
             install_linux.check_host()
+
+
+class TestLzfse(unittest.TestCase):
+    """The library that Arch has no package of, made from a small archive that looks like Apple's."""
+
+    SOURCE = """\
+        #include <stddef.h>
+        __attribute__((visibility("default"))) size_t lzfse_decode_scratch_size(void) { return 8; }
+        __attribute__((visibility("default"))) size_t lzfse_decode_buffer(
+            char *out, size_t room, const char *in, size_t length, void *scratch) {
+            size_t n = length < room ? length : room;
+            for (size_t i = 0; i < n; i++) out[i] = in[i] ^ 1;
+            return n;
+        }
+        """
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.library = self.dir / "build/lzfse/liblzfse.so"
+        for p in (mock.patch.object(lzfse_build.lzfse_decoder, "BUILT", self.library), mock.patch.dict(os.environ),
+                  mock.patch.object(lzfse_build.lzfse_decoder.ctypes.util, "find_library", lambda name: None),
+                  mock.patch.object(install_linux, "arch", lambda: True)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("MALUM_LZFSE_SO", None)
+
+    def archive(self, source: str) -> Path:
+        path = self.dir / "source.tar.gz"
+        with tarfile.open(path, "w:gz") as tar:
+            for name, text in (("src/lzfse_decode.c", textwrap.dedent(source)), ("src/lzfse_main.c", "#error not this\n"),
+                               ("tests/other.c", "#error nor this\n")):
+                entry = tarfile.TarInfo("lzfse-lzfse-1.0/" + name)
+                entry.size = len(text)
+                tar.addfile(entry, io.BytesIO(text.encode()))
+        return path
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("clang"), "needs Linux and clang")
+    def test_built_once_and_then_found(self) -> None:
+        archive = self.archive(self.SOURCE)
+        out = self.dir / "ipsw" / install_linux.PARTS
+        out.parent.mkdir()
+        out.write_bytes(b"parts")
+        rep = events.Reporter(True, out=io.StringIO(), err=io.StringIO())
+        args = mock.Mock(cache=self.dir)
+        self.assertTrue(install_linux.builds_lzfse())
+        with mock.patch.object(install_linux, "missing_tools", lambda drive=True: []):
+            self.assertEqual(install_linux.tools_check()[0], "ok")
+            self.assertIn("first run builds liblzfse", install_linux.tools_check()[1])
+        with mock.patch.object(lzfse_build, "fetch", return_value=archive) as fetch, \
+                mock.patch.object(install_linux.ipsw_stream, "has_boot_parts", lambda path: True):
+            for _ in range(2):  # also when the parts are there already: everything after them needs it too
+                self.assertEqual(install_linux.fetch_parts(args, rep), out)
+        fetch.assert_called_once_with(self.dir / "lzfse")
+        self.assertFalse(install_linux.builds_lzfse())
+        self.assertEqual(lzfse_build.lzfse_decoder.LzfseDecoder().decode(b"abc", 3), b"`cb")
+        self.assertEqual([p.name for p in self.library.parent.iterdir()], ["liblzfse.so"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("clang"), "needs Linux and clang")
+    def test_a_library_that_cant_be_used_isnt_kept(self) -> None:
+        for source, words in (("int broken(", "couldn't be built"), ("int nothing;", "can't be used")):
+            with self.assertRaises(events.InstallError) as caught:
+                lzfse_build.build(self.archive(source), self.library)
+            self.assertEqual(caught.exception.code, events.BUILD)
+            self.assertIn(words, str(caught.exception))
+            self.assertEqual(list(self.library.parent.iterdir()), [])
+
+    def test_only_the_pinned_source(self) -> None:
+        def download(url: str, part: Path, total, label: str) -> None:
+            part.write_bytes(b"something else")
+
+        with mock.patch.object(media, "fetch", download), self.assertRaises(media.MediaError) as caught:
+            lzfse_build.fetch(self.dir / "cache")
+        self.assertIn("pinned SHA-256", str(caught.exception))
+        self.assertEqual(list((self.dir / "cache").iterdir()), [])
 
 
 class TestRelay(unittest.TestCase):

@@ -9,7 +9,7 @@
 #   1. checks that this computer can do it
 #   2. on a Mac, starts Apple's installer for the command line tools, if they're missing, and waits for it
 #   3. downloads one Malum release (about 10 MB) into ~/Malum and checks its SHA-256
-#   4. on Linux, installs the packages that are missing with apt, after saying which
+#   4. on Linux, installs the packages that are missing with apt, or pacman on Arch, after saying which
 #   5. starts malum-install from it, which asks its questions and shows its plan before it does anything
 # On a Mac it never uses sudo itself, on Linux only for those packages. malum-install does, for building the disk image
 # on a Mac and for writing the drive, and says so.
@@ -112,6 +112,10 @@ linux_packages() {
     [ -f "$check" ] || check=$1/malum-xlate/install_linux.py  # where v0.3.5 has it
     missing=$(python3 "$check") || stop "Malum's own check of this computer failed, see above."
     [ -n "$missing" ] || return 0
+    if [ -e /etc/arch-release ] && command -v pacman >/dev/null; then
+        arch_packages "$missing"
+        return
+    fi
     if ! command -v apt-get >/dev/null; then
         stop "Malum needs some tools that are missing here. Install them and run the same line again." \
             "Debian calls them: $missing"
@@ -122,6 +126,20 @@ linux_packages() {
     if ! { sudo apt-get update -q && sudo apt-get install -y -q $missing; } < /dev/null >&2; then
         stop "The packages couldn't be installed. Malum needs Debian 13, Raspberry Pi OS from October 2025, or newer." \
             "The line that failed: sudo apt-get install $missing"
+    fi
+}
+
+# Never updates the system: on Arch that's all packages or none, and not for an installer to start.
+arch_packages() {
+    case " $1 " in
+        *" liblzfse1 "*) stop "This release of Malum can't get LZFSE on Arch Linux yet. A newer one or a checkout can." ;;
+    esac
+    say "Malum needs these packages from your Linux: $1"
+    say "They're installed with pacman now, which may ask for your password."
+    # shellcheck disable=SC2086 # one word per package
+    if ! sudo pacman -S --needed --noconfirm $1 < /dev/null >&2; then
+        stop "The packages couldn't be installed. If pacman didn't find a file, update Arch first: sudo pacman -Syu" \
+            "The line that failed: sudo pacman -S --needed $1"
     fi
 }
 

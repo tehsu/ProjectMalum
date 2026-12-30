@@ -239,6 +239,13 @@ this repository's MIT license. An installed drive, a base image from `malum-inst
 or a boot image packed with `--wifi-firmware-dir` or `--bt-hcd` contains the firmware,
 so anyone who shares one must follow those terms.
 
+## LZFSE (not distributed)
+
+On Arch Linux, which has no package of it, `malum-install` downloads the source of
+[LZFSE 1.0](https://github.com/lzfse/lzfse), copyright 2015-2016 Apple Inc., BSD-3-Clause, at a pinned SHA-256
+(`boards/raspberry-pi-5/installer/lzfse_build.py`) and builds the library on the user's machine. Neither the source nor
+the library is in this repository, a release or an installed drive.
+
 ## Companion Source Forks
 
 1. **ravynOS / XNU / IOKit / Darwin (`src/ravynos`, branch `macos-bringup`)**
